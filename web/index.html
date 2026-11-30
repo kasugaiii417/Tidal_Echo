@@ -605,9 +605,8 @@
     box-shadow: 0 10px 28px rgba(78, 94, 108, 0.08);
   }
   :root[data-claude-bubble-dark="on"] .row.ai .bubble:not(.sticker-layout):not(.lyric-share-layout){
-    background:#3D3935;
-    color:#EEE8E1;
-    font-weight:600;
+    background:#2C2C2E;
+    color:#F2F2F7;
   }
   .row.human.seen-row{ flex-wrap:wrap; }
   .row.has-like{ padding-bottom:10px; }
@@ -2905,7 +2904,7 @@
             </div>
           </div>
           <div class="token-usage-setting">
-            <span class="token-usage-label">Claude 深色气泡</span>
+            <span class="token-usage-label">Dark mode</span>
             <div class="segmented" id="claudeBubbleDarkSeg" role="group" aria-label="Claude 气泡深色模式">
               <button type="button" data-val="off">关</button>
               <button type="button" data-val="on">开</button>
@@ -11405,7 +11404,7 @@ if (window.visualViewport){
 /* Service Worker: version the script URL and bypass Safari's HTTP cache so an
    installed Home Screen app cannot stay pinned to an older shell indefinitely. */
 if ("serviceWorker" in navigator){
-  const SW_BUILD = "v158";
+  const SW_BUILD = "v159";
   const SW_RELOAD_KEY = `companion_sw_reloaded_${SW_BUILD}`;
   let swReloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
