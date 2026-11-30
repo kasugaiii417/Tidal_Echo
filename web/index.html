@@ -7189,14 +7189,18 @@ function renderMessage(m, opts = {}){
 function buildVirtualRows(){
   const rows = [];
   let lastDayKey = null;
+  let previousMessageTs = null;
   let prevBubble = null;
   sortedMessages().forEach((m) => {
     const k = dayKey(m.ts);
-    if (k !== lastDayKey){
+    const timestamp = tsMs(m);
+    const gapExceedsHour = Number.isFinite(timestamp) && Number.isFinite(previousMessageTs) && timestamp - previousMessageTs > 60 * 60 * 1000;
+    if (k !== lastDayKey || gapExceedsHour){
       lastDayKey = k;
       rows.push({ type:"day", key:`day:${k}:${m._key}`, text:fmtDay(m.ts) });
       prevBubble = null;
     }
+    if (Number.isFinite(timestamp)) previousMessageTs = timestamp;
     if (newDividerBeforeKey && m._key === newDividerBeforeKey){
       rows.push({ type:"new", key:`new:${newDividerBeforeKey}` });
       prevBubble = null;
@@ -11404,7 +11408,7 @@ if (window.visualViewport){
 /* Service Worker: version the script URL and bypass Safari's HTTP cache so an
    installed Home Screen app cannot stay pinned to an older shell indefinitely. */
 if ("serviceWorker" in navigator){
-  const SW_BUILD = "v159";
+  const SW_BUILD = "v160";
   const SW_RELOAD_KEY = `companion_sw_reloaded_${SW_BUILD}`;
   let swReloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
