@@ -580,6 +580,7 @@
     word-wrap: break-word;
     overflow-wrap: break-word;
     animation: pop .24s cubic-bezier(.2,.8,.2,1) both;
+    touch-action:manipulation;
   }
   .row[data-vkey] .bubble,
   .row[data-vkey] .think-block{ animation: none; }
@@ -602,6 +603,21 @@
     border: 0;
     box-shadow: 0 10px 28px rgba(78, 94, 108, 0.08);
   }
+  .row.human.seen-row{ flex-wrap:wrap; }
+  .row.has-like .bubble{ margin-right:10px; margin-bottom:10px; }
+  .like-badge{
+    position:absolute; right:-10px; bottom:-8px; z-index:2;
+    display:grid; place-items:center; width:20px; height:20px; padding:0;
+    border:1px solid rgba(139,30,45,.12); border-radius:50%;
+    color:#8B1E2D; background:#fff; box-shadow:0 2px 7px rgba(24,32,40,.18);
+    cursor:pointer; touch-action:manipulation; animation:none;
+  }
+  .like-badge.pop-in{ animation:likePop .25s cubic-bezier(.34,1.56,.64,1) both; }
+  .row.human .like-badge{ cursor:default; }
+  .like-badge svg{ display:block; width:12px; height:12px; fill:currentColor; }
+  .like-badge.is-unliking{ animation:likeOut .15s ease-in both; pointer-events:none; }
+  @keyframes likePop{ 0%{ transform:scale(0); opacity:0; } 72%{ transform:scale(1.2); opacity:1; } 100%{ transform:scale(1); opacity:1; } }
+  @keyframes likeOut{ to{ transform:scale(0); opacity:0; } }
   /* 每段最后一条:外下角收一个小尖 */
   .row.ai.tail .bubble{ border-bottom-left-radius: 2px; }
   .row.human.tail .bubble{ border-bottom-right-radius: 2px; }
@@ -637,7 +653,7 @@
     box-shadow:0 12px 24px rgba(24,46,67,.14);
   }
   .bubble.sticker-layout .meta{ margin-top:0; }
-  .bubble.has-att{ display:flex; flex-direction:column; gap:6px; overflow:hidden; }
+  .bubble.has-att{ display:flex; flex-direction:column; gap:6px; overflow:visible; }
   .bubble.att-only{ background:transparent !important; padding:0 !important; box-shadow:none !important; }
   .att-img-link{ display:block; line-height:0; border-radius:14px; overflow:hidden; width:min(64vw,260px); max-width:100%; box-sizing:border-box; aspect-ratio:var(--att-ratio, 1.04); max-height:340px; background:rgba(125,128,135,.10); }
   .att-img{ display:block; width:100%; max-width:100%; height:100%; object-fit:cover; border-radius:14px; box-sizing:border-box; }
@@ -754,6 +770,12 @@
     align-self:flex-end; flex:none; margin:0 0 3px 8px;
     color:var(--text-faint); font-family:var(--font-en),var(--font-cn);
     font-size:10.5px; line-height:1; white-space:nowrap; user-select:none; opacity:.82;
+  }
+  .seen-status{
+    flex:0 0 100%; align-self:flex-end; box-sizing:border-box; margin:2px 0 0;
+    color:var(--text-faint); font-family:var(--font-en),var(--font-cn);
+    font-size:10.5px; line-height:1; text-align:right; white-space:nowrap;
+    user-select:none; opacity:.82;
   }
   /* 发送中:小时钟,转完即送达 → 同位换成 ✓✓ */
   .meta .tick.clock{ color: var(--tick); }
@@ -3458,6 +3480,29 @@ const TOOLS = [
 ];
 const USE_MOCK  = false;          // true = self-contained demo with fake data (no backend needed)
 const LS_KEY    = "companion_secret";
+const MESSAGE_LIKES_KEY = "companion_message_likes_v1";
+const PENDING_MESSAGE_LIKES_KEY = "companion_pending_message_likes_v1";
+function readMessageIdSet(key){
+  try{
+    const parsed = JSON.parse(localStorage.getItem(key) || "[]");
+    if (Array.isArray(parsed)) return new Set(parsed.map(String));
+    if (parsed && typeof parsed === "object") return new Set(Object.keys(parsed).filter(id => parsed[id]));
+  }catch(_){ }
+  return new Set();
+}
+const likedMessageIds = readMessageIdSet(MESSAGE_LIKES_KEY);
+const pendingLikedMessageIds = readMessageIdSet(PENDING_MESSAGE_LIKES_KEY);
+const freshLikeKeys = new Set();
+const unlikingLikeKeys = new Set();
+const unlikingLikeTimers = new Map();
+let lastTouchTap = null;
+let lastTouchDoubleTap = null;
+function persistMessageLikes(){
+  try{
+    localStorage.setItem(MESSAGE_LIKES_KEY, JSON.stringify(Object.fromEntries(Array.from(likedMessageIds, id => [id,true]))));
+    localStorage.setItem(PENDING_MESSAGE_LIKES_KEY, JSON.stringify(Array.from(pendingLikedMessageIds)));
+  }catch(_){ }
+}
 
 /* ── 状态 ── */
 let secret  = localStorage.getItem(LS_KEY);
@@ -6246,10 +6291,19 @@ function assistantVoiceText(text){
   const match = /^\s*\[voice\]\s*([\s\S]*)$/i.exec(String(text || ""));
   return match ? match[1].trim() : null;
 }
+function parseAssistantSignals(text){
+  const source = String(text || "");
+  return {
+    seen:/\[seen\]/i.test(source),
+    like:/\[like\]/i.test(source),
+    text:source.replace(/\[(?:seen|like)\]/gi, "").replace(/[ \t]+\n/g, "\n").trim()
+  };
+}
+function assistantSignalText(text){ return parseAssistantSignals(text).text; }
 function assistantDisplayText(message){
   const text = String(message && message.text || "");
   if (!message || message.from !== "ai") return text;
-  const cleaned = stripVoiceCallControlMarkers(text.replace(/«status:\s*(.+?)»/g, "").replace(/«status:[^»]*$/g, ""));
+  const cleaned = stripVoiceCallControlMarkers(assistantSignalText(text.replace(/«status:\s*(.+?)»/g, "").replace(/«status:[^»]*$/g, "")));
   const voiceText = assistantVoiceText(cleaned);
   return voiceText === null ? cleaned : voiceText;
 }
@@ -6673,7 +6727,7 @@ function terminalVisibleText(m){
     return mm && mm[1] ? `$ ${mm[1].trim()}` : "$";
   }
   if (m && m.from === "ai" && m.kind === "reply"){
-    return stripInlineThinkingText(raw) || "(empty reply)";
+    return stripInlineThinkingText(assistantSignalText(raw)) || "(empty reply)";
   }
   return raw;
 }
@@ -6904,13 +6958,21 @@ function removeMessage(key, { render = true, cache = true, journal = cache } = {
   messageByKey.delete(k);
   chatMessages = chatMessages.filter((x) => x !== m);
   messageOrderVersion++;
-  if (m.from === "ai" && assistantVoiceText(stripVoiceCallControlMarkers(m.text)) !== null){
+  if (m.from === "ai" && assistantVoiceText(assistantSignalText(stripVoiceCallControlMarkers(m.text))) !== null){
     const audioKey = `${activeConversationId}:${k}`;
     const entry = ttsAudioCache.get(audioKey);
     if (entry && entry.url) try{ URL.revokeObjectURL(entry.url); }catch(_){}
     ttsAudioCache.delete(audioKey);
     void deleteTtsAudio(audioKey);
   }
+  const removedLike = likedMessageIds.delete(k);
+  const removedPendingLike = pendingLikedMessageIds.delete(k);
+  freshLikeKeys.delete(k);
+  unlikingLikeKeys.delete(k);
+  const likeTimer = unlikingLikeTimers.get(k);
+  if (likeTimer) clearTimeout(likeTimer);
+  unlikingLikeTimers.delete(k);
+  if (removedLike || removedPendingLike) persistMessageLikes();
   seen.delete(k);
   if (journal) void queueMessageJournalDelete(activeConversationId, k);
   invalidateRows();
@@ -6918,6 +6980,64 @@ function removeMessage(key, { render = true, cache = true, journal = cache } = {
   scheduleTerminalRender();
   if (cache) scheduleCacheSave({ allowShrink:true });
   return m;
+}
+function isMessageLiked(id){
+  const key = msgKey(id);
+  return likedMessageIds.has(key) || unlikingLikeKeys.has(key);
+}
+function setMessageLike(id, liked, { pending = false, animate = true } = {}){
+  const key = msgKey(id);
+  rowHeights.delete(`m:${key}`);
+  const wasLiked = likedMessageIds.has(key);
+  if (liked){
+    likedMessageIds.add(key);
+    if (pending) pendingLikedMessageIds.add(key);
+    else pendingLikedMessageIds.delete(key);
+    unlikingLikeKeys.delete(key);
+    const timer = unlikingLikeTimers.get(key);
+    if (timer) clearTimeout(timer);
+    unlikingLikeTimers.delete(key);
+    if (animate && !wasLiked) freshLikeKeys.add(key);
+  }else{
+    likedMessageIds.delete(key);
+    pendingLikedMessageIds.delete(key);
+    if (animate && wasLiked){
+      unlikingLikeKeys.add(key);
+      const previous = unlikingLikeTimers.get(key);
+      if (previous) clearTimeout(previous);
+      unlikingLikeTimers.set(key, setTimeout(() => {
+        unlikingLikeTimers.delete(key);
+        unlikingLikeKeys.delete(key);
+        invalidateRows();
+        scheduleRender({ preserveAnchor:true });
+      }, 160));
+    }else unlikingLikeKeys.delete(key);
+  }
+  persistMessageLikes();
+  invalidateRows();
+  scheduleRender({ preserveAnchor:true });
+}
+function latestHumanMessage(){
+  const ordered = sortedMessages();
+  for (let i = ordered.length - 1; i >= 0; i--){
+    if (ordered[i].from === "human" && ordered[i].kind === "user") return ordered[i];
+  }
+  return null;
+}
+function applyAssistantSignals(signals, receivedAt = Date.now()){
+  const target = latestHumanMessage();
+  if (!target) return;
+  if (signals.seen && !(target.meta && target.meta.seen_at)){
+    const seenAt = new Date(receivedAt).toISOString();
+    if (!target.meta || target.meta.seen_at !== seenAt){
+      setMessage({ ...target, meta:{ ...(target.meta || {}), seen_at:seenAt } }, { render:true, cache:true });
+      rowHeights.delete(`m:${msgKey(target.id)}`);
+    }
+  }
+  if (signals.like) setMessageLike(target.id, true, { pending:false, animate:true });
+}
+function toggleAssistantMessageLike(id){
+  setMessageLike(id, !likedMessageIds.has(msgKey(id)), { pending:!likedMessageIds.has(msgKey(id)), animate:true });
 }
 function confirmOptimistic(tempKey, serverId, serverMessage){
   const oldKey = msgKey(tempKey);
@@ -7120,6 +7240,8 @@ function estimatedHeight(row){
   const m = row.message;
   const atts = (m && m.meta && Array.isArray(m.meta.attachments)) ? m.meta.attachments : [];
   let h = (row.grouped ? 8 : 22) + 30;                        // 行间距 + 气泡纵向 padding + meta 行
+  if (isMessageLiked(m.id)) h += 10;                           // 角标压边时为下一条消息留出空间
+  if (m.from === "human" && m.meta && m.meta.seen_at) h += 12; // seen 状态独占一行
   for (const a of atts) h += a.kind === "image" ? estImageHeight(a) : 56;
   h += estTextHeight(m && m.text);
   return Math.max(h, DEFAULT_ROW_HEIGHT);
@@ -7450,6 +7572,9 @@ function makeMessage(rowData){
   const lyricShare = parsedLyricShare(displayText);
   const row = document.createElement("div");
   row.className = `row ${m.from === "human" ? "human" : "ai"}${rowData.grouped ? " grouped" : ""}${rowData.tail ? " tail" : ""}`;
+  const liked = isMessageLiked(m.id);
+  if (liked) row.classList.add("has-like");
+  if (m.from === "human" && m.meta && m.meta.seen_at) row.classList.add("seen-row");
   if (m.meta && m.meta.keepalive) row.classList.add("keepalive-row");
   row.dataset.id = m.id; row.dataset.from = m.from; row.dataset.ts = tsMs(m); row.dataset.messageKey = m._key;
   if (freshKeys.has(m._key)){                       // 只对刚发/刚收到的那条播一次入场动画
@@ -7469,13 +7594,29 @@ function makeMessage(rowData){
     : "";
   let _inner = voiceIcon;
   if (atts.length) _inner += renderAttachments(atts);
-  const voiceText = m.from === "ai" && m.status !== "streaming" ? assistantVoiceText(stripVoiceCallControlMarkers(m.text)) : null;
+  const voiceText = m.from === "ai" && m.status !== "streaming" ? assistantVoiceText(assistantSignalText(stripVoiceCallControlMarkers(m.text))) : null;
   if (displayText || voiceText !== null) _inner += voiceText !== null
     ? `<span class="txt">${voiceMessageHtml()}</span>`
     : lyricShareHtml(lyricShare) || stickerHtml || `<span class="txt">${renderText(displayText)}</span>`;
   if (m.meta && m.meta.keepalive) _inner += keepaliveToolsHtml(m);
   _inner += `<span class="meta"></span>`;
   bubble.innerHTML = _inner;
+  if (liked){
+    const badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = `like-badge${freshLikeKeys.has(m._key) ? " pop-in" : ""}${unlikingLikeKeys.has(m._key) ? " is-unliking" : ""}`;
+    badge.setAttribute("aria-label", m.from === "ai" ? "Unlike message" : "Liked message");
+    badge.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-8.2-4.8-10.3-10C.2 7.2 2.2 3.8 6 3.8c2.3 0 4.1 1.3 5 3 1-1.7 2.8-3 5.1-3 3.8 0 5.8 3.4 4.3 7.2C18.2 16.2 12 21 12 21Z"/></svg>';
+    badge.addEventListener("click", event => {
+      event.preventDefault(); event.stopPropagation();
+      if (m.from === "ai" && event.detail === 0) toggleAssistantMessageLike(m.id);
+    });
+    if (freshLikeKeys.has(m._key)){
+      freshLikeKeys.delete(m._key);
+      badge.addEventListener("animationend", () => badge.classList.remove("pop-in"), { once:true });
+    }
+    bubble.appendChild(badge);
+  }
   if (atts.length){ bubble.classList.add("has-att"); if (!m.text) bubble.classList.add("att-only"); }
   const metaEl = bubble.querySelector(".meta");
   if (metaEl && m.status === "sending") metaEl.innerHTML = stickerHtml ? sendingTickHtml() : `<span>${fmtTime(m.ts)}</span>` + sendingTickHtml();
@@ -7490,6 +7631,12 @@ function makeMessage(rowData){
     });
   }else if (metaEl && !stickerHtml && !(m.meta && m.meta.keepalive)) fillMeta(metaEl, m.ts, m.from === "human");
   row.appendChild(bubble);
+  if (m.from === "human" && m.meta && m.meta.seen_at){
+    const seenStatus = document.createElement("span");
+    seenStatus.className = "seen-status";
+    seenStatus.textContent = `seen ${fmtTime(m.meta.seen_at)}`;
+    row.appendChild(seenStatus);
+  }
   if (messageSelectionActive && selectedMessageKeys.has(msgKey(m._key))){
     row.classList.add("message-selected");
     const check = document.createElement("span");
@@ -7544,6 +7691,35 @@ function createVirtualNode(row){
   el.dataset.vkey = row.key;
   return el;
 }
+function assistantLikeGestureTarget(target){
+  const element = target && target.nodeType === 1 ? target : target && target.parentElement;
+  if (!element) return null;
+  const row = element.closest('.row.ai[data-message-key]');
+  if (!row || element.closest("button:not(.like-badge),a,input,textarea,select,details,.voice-player")) return null;
+  const message = messageByKey.get(row.dataset.messageKey);
+  return message && message.from === "ai" && message.kind === "reply" && message.status !== "streaming" ? message : null;
+}
+scrollEl.addEventListener("pointerup", event => {
+  if (event.pointerType !== "touch") return;
+  const message = assistantLikeGestureTarget(event.target);
+  if (!message){ lastTouchTap = null; return; }
+  const now = Date.now(), x = event.clientX, y = event.clientY, key = msgKey(message.id);
+  if (lastTouchTap && lastTouchTap.key === key && now - lastTouchTap.at <= 330 && Math.hypot(x-lastTouchTap.x,y-lastTouchTap.y) <= 28){
+    event.preventDefault();
+    lastTouchDoubleTap = { key, at:now };
+    lastTouchTap = null;
+    toggleAssistantMessageLike(message.id);
+    return;
+  }
+  lastTouchTap = { key, at:now, x, y };
+});
+scrollEl.addEventListener("dblclick", event => {
+  const message = assistantLikeGestureTarget(event.target);
+  if (!message) return;
+  if (lastTouchDoubleTap && lastTouchDoubleTap.key === msgKey(message.id) && Date.now() - lastTouchDoubleTap.at < 500) return;
+  event.preventDefault();
+  toggleAssistantMessageLike(message.id);
+});
 function measureVisibleRows({ stickToBottom = false } = {}){
   if (measureQueued) return;
   measureQueued = true;
@@ -7575,7 +7751,7 @@ function virtualRowSignature(row){
     const _attSig = _atts.map((a) => `${a.kind || ""}:${a.url || a.localUrl || ""}:${a.uploading ? 1 : 0}:${a.failed ? 1 : 0}`).join(",");
     const _rxSig = (m.meta && m.meta.reactions) ? JSON.stringify(m.meta.reactions) : "";
     const _toolSig = m.kind === "tool" ? JSON.stringify(m.meta || {}) : "";
-    return [row.key, row.type, m.status || "", m.id, m.ts, m.text || "", m.voice || (m.meta && m.meta.voice) ? 1 : 0, _attSig, row.grouped ? 1 : 0, row.tail ? 1 : 0, openThinkKeys.has(m._key) ? 1 : 0, openActKeys.has(m._key) ? 1 : 0, _rxSig, _toolSig, m.meta && m.meta.usage_tokens, m.meta && m.meta.output_tokens, showOutputTokens ? 1 : 0].join("~");
+    return [row.key, row.type, m.status || "", m.id, m.ts, m.text || "", m.voice || (m.meta && m.meta.voice) ? 1 : 0, _attSig, row.grouped ? 1 : 0, row.tail ? 1 : 0, openThinkKeys.has(m._key) ? 1 : 0, openActKeys.has(m._key) ? 1 : 0, _rxSig, _toolSig, m.meta && m.meta.usage_tokens, m.meta && m.meta.output_tokens, m.meta && m.meta.seen_at || "", isMessageLiked(m.id) ? 1 : 0, unlikingLikeKeys.has(m._key) ? 1 : 0, showOutputTokens ? 1 : 0].join("~");
   }
   return row.key;
 }
@@ -7954,6 +8130,13 @@ function onMessage(m){
     applyReaction(m);
     return;
   }
+  if (!msgInActiveSession(m)) return;
+  let assistantSignals = null;
+  if (m.from === "ai" && (m.kind === "reply" || m.kind === "call" || !m.kind)){
+    assistantSignals = parseAssistantSignals(m.text);
+    if (assistantSignals.seen || assistantSignals.like) applyAssistantSignals(assistantSignals);
+    if (assistantSignals.seen || assistantSignals.like) m = { ...m, text:assistantSignals.text };
+  }
   if (m.from === "ai" && /\[hangup\]/i.test(String(m.text || ""))){
     remoteHangupAfterMessage = true;
     m = { ...m, text:stripVoiceCallControlMarkers(m.text) };
@@ -7963,7 +8146,6 @@ function onMessage(m){
     }
   }
   if (m.from === "ai" && (m.kind === "call" || /\[call\]/i.test(String(m.text || "")))){
-    if (!msgInActiveSession(m)) return;
     const callStick = nearBottom();
     const visibleCallText = String(m.text || "").replace(/\[call\]/gi, "").trim();
     if (window.VoiceCall) window.VoiceCall.incoming(visibleCallText);
@@ -7974,7 +8156,11 @@ function onMessage(m){
     }
     return;
   }
-  if (!msgInActiveSession(m)) return;
+  if (assistantSignals && (assistantSignals.seen || assistantSignals.like) && !String(m.text || "").trim() && !(m.meta && Array.isArray(m.meta.attachments) && m.meta.attachments.length)){
+    hideTyping();
+    if (remoteHangupAfterMessage && window.VoiceCall && window.VoiceCall.isOpen()) window.VoiceCall.remoteHangup();
+    return;
+  }
   removeStreamDraftForMessage(m, { render:false });
   if (m.from === "ai") hideTyping();
   const key = msgKey(m.id);
@@ -9778,6 +9964,9 @@ function hideCallMarkersWhileStreaming(text){
     .replace(/\[(?:call|voice\s*call|voicecall|hangup)\]/gi, "")
     .replace(/\[(?:c(?:a(?:l(?:l)?)?)?|v(?:o(?:i(?:c(?:e(?:\s*c(?:a(?:l(?:l)?)?)?)?)?)?)?)?|h(?:a(?:n(?:g(?:u(?:p)?)?)?)?)?)?$/i, "");
 }
+function hideAssistantSignalsWhileStreaming(text){
+  return assistantSignalText(String(text || "").replace(/\[(?:s(?:e(?:e(?:n)?)?)?|l(?:i(?:k(?:e)?)?)?)?$/i, ""));
+}
 function interceptIncomingCallMarker(text){
   const source = String(text || "");
   if (!/\[call\]/i.test(source)) return source;
@@ -10497,17 +10686,23 @@ function gatewayContentForMessage(m, includeTimestamp = false){
 }
 function gatewayHistoryMessages(sourceMessages = sortedMessages()){
   const ordered = sourceMessages.slice().sort((a, b) => (sortId(a) - sortId(b)) || ((a._order || 0) - (b._order || 0)));
-  const recent = [];
+  const included = new Set();
   let remainingUsers = contextTurnLimit();
+  let contextStart = 0;
   for (let index = ordered.length - 1; index >= 0; index--){
     const m = ordered[index];
     if ((m.from !== "human" && m.from !== "ai") || m.kind === "thinking" || m.kind === "act" || m.status === "failed") continue;
-    recent.push(m);
+    included.add(msgKey(m.id));
+    contextStart = index;
     if (m.from === "human" && --remainingUsers === 0) break;
   }
-  recent.reverse();
-  return recent
+  for (let index = 0; index < contextStart; index++){
+    const m = ordered[index];
+    if (m.from === "ai" && pendingLikedMessageIds.has(msgKey(m.id))) included.add(msgKey(m.id));
+  }
+  return ordered.filter(m => included.has(msgKey(m.id)))
     .map(m => {
+      let outgoing;
       if (m.kind === "tool"){
         const meta = m.meta || {};
         if (meta.local_memory){
@@ -10515,25 +10710,34 @@ function gatewayHistoryMessages(sourceMessages = sortedMessages()){
           // conversational transcript only tells Claude whether its operation
           // succeeded. The memory archive itself is supplied separately by the
           // system-level Memories section.
-          return { role:"assistant", content:String(meta.result || "Memory operation completed") };
+          outgoing = { role:"assistant", content:String(meta.result || "Memory operation completed") };
+        }else{
+          const lines = [
+            `[Tool call: ${meta.tool_name || "fetch"}]`,
+            `URL: ${meta.url || ""}`,
+            meta.error ? "Status: error" : "Status: success",
+            "Result:",
+            String(meta.result == null ? "" : meta.result)
+          ];
+          outgoing = { role:"assistant", content:lines.join("\n") };
         }
-        const lines = [
-          `[Tool call: ${meta.tool_name || "fetch"}]`,
-          `URL: ${meta.url || ""}`,
-          meta.error ? "Status: error" : "Status: success",
-          "Result:",
-          String(meta.result == null ? "" : meta.result)
-        ];
-        return { role:"assistant", content:lines.join("\n") };
+      }else{
+        outgoing = { role:m.from === "human" ? "user" : "assistant", content:gatewayContentForMessage(m, m.from === "human") };
       }
-      return { role:m.from === "human" ? "user" : "assistant", content:gatewayContentForMessage(m, m.from === "human") };
+      const key = msgKey(m.id);
+      if (m.from === "ai" && pendingLikedMessageIds.has(key)){
+        if (Array.isArray(outgoing.content)) outgoing.content = [...outgoing.content, { type:"text", text:"[she liked]" }];
+        else outgoing.content = `${outgoing.content || ""}${outgoing.content ? "\n" : ""}[she liked]`;
+        outgoing._likedMessageId = key;
+      }
+      return outgoing;
     });
 }
 let contextArchiveRows = null;
 let contextArchiveTurns = 0;
 let contextArchiveConversationId = "";
 function contextSourceUserCount(rows){
-  return rows.filter(m => (m.from === "human" || m.from === "ai") && m.kind !== "thinking" && m.kind !== "act" && m.status !== "failed" && m.from === "human").length;
+  return rows.filter(m => m.from === "human" && m.kind !== "thinking" && m.kind !== "act" && m.status !== "failed").length;
 }
 function contextSourceTail(rows, turns){
   const ordered = rows.slice().sort((a, b) => sortId(a) - sortId(b));
@@ -10568,7 +10772,10 @@ For add, normally omit id so the app assigns count + 1 (skipping an occupied num
 The prefix [voice call] on a user message is metadata indicating spoken input. Never repeat or quote [voice call] or [voicecall] in your response. If you choose to end an active voice call, emit [hangup] exactly once; the client will hide it and close the call.`;
   const systemContent = systemPrompt + "\n\n## Memories\n<memories>\n" + memoryXml + "\n</memories>\n\n" + memoryProtocol + "\n\n" + voiceCallProtocol;
   const history = gatewayHistoryMessages(sourceMessages);
-  return [{ role:"system", content:systemContent }, ...history];
+  const injectedLikeIds = history.map(message => message._likedMessageId).filter(Boolean);
+  const conversation = [{ role:"system", content:systemContent }, ...history.map(({ _likedMessageId, ...message }) => message)];
+  Object.defineProperty(conversation, "injectedLikeIds", { value:injectedLikeIds });
+  return conversation;
 }
 function localMessageId(){
   localMessageId.n = Math.max((localMessageId.n || 0) + 1, Date.now() * 1000);
@@ -10617,7 +10824,7 @@ async function consumeAnthropicStream(response, aiId, signal, options = {}){
   };
   const saveStreamCheckpoint = () => {
     streamCheckpointTimer = null;
-    const visible = hideIncompleteStickerWhileStreaming(hideAssistantVoiceWhileStreaming(hideCallMarkersWhileStreaming(hideMemoryOperationsWhileStreaming(text))));
+    const visible = hideAssistantSignalsWhileStreaming(hideIncompleteStickerWhileStreaming(hideAssistantVoiceWhileStreaming(hideCallMarkersWhileStreaming(hideMemoryOperationsWhileStreaming(text)))));
     if (!visible.trim()) return;
     void queueMessageJournalPut(streamConversationId,{
       id:aiId,
@@ -10634,7 +10841,7 @@ async function consumeAnthropicStream(response, aiId, signal, options = {}){
   };
   const paintStream = () => {
     streamPaintTimer = null;
-    const visible = hideIncompleteStickerWhileStreaming(hideAssistantVoiceWhileStreaming(hideCallMarkersWhileStreaming(hideMemoryOperationsWhileStreaming(text))));
+    const visible = hideAssistantSignalsWhileStreaming(hideIncompleteStickerWhileStreaming(hideAssistantVoiceWhileStreaming(hideCallMarkersWhileStreaming(hideMemoryOperationsWhileStreaming(text)))));
     const chunks = splitAssistantBubbleText(visible);
     reconcileStreamChunks(chunks, "streaming");
   };
@@ -10671,7 +10878,7 @@ async function consumeAnthropicStream(response, aiId, signal, options = {}){
       if ((eventName === "content_block_delta" || ev.type === "content_block_delta") && ev.delta && ev.delta.type === "text_delta"){
         const deltaText = ev.delta.text || "";
         text += deltaText;
-        if (options.onText) options.onText(hideCallMarkersWhileStreaming(text), hideCallMarkersWhileStreaming(deltaText));
+        if (options.onText) options.onText(hideAssistantSignalsWhileStreaming(hideCallMarkersWhileStreaming(text)), hideAssistantSignalsWhileStreaming(hideCallMarkersWhileStreaming(deltaText)));
         const block = blocksByIndex.get(Number(ev.index));
         if (block && block.type === "text") block.text += deltaText;
         scheduleStreamPaint();
@@ -10719,7 +10926,7 @@ async function consumeAnthropicStream(response, aiId, signal, options = {}){
   if (streamCheckpointTimer){ clearTimeout(streamCheckpointTimer); streamCheckpointTimer = null; }
   const cleanContentBlocks = contentBlocks.filter(Boolean).map(block => {
     if (block.type === "tool_use") return { type:block.type, id:block.id, name:block.name, input:block.input || {} };
-    return { type:"text", text:stripVoiceCallControlMarkers(block.text) };
+    return { type:"text", text:stripVoiceCallControlMarkers(assistantSignalText(block.text)) };
   });
   const toolUses = cleanContentBlocks.filter(block => block.type === "tool_use");
   if (!text && !toolUses.length){
@@ -10727,7 +10934,9 @@ async function consumeAnthropicStream(response, aiId, signal, options = {}){
     throw new Error("Gateway returned no text");
   }
   const assistantRequestedHangup = /\[hangup\]/i.test(text);
-  const visibleText = text ? stripVoiceCallControlMarkers(interceptIncomingCallMarker(interceptMemoryOperations(text))) : "";
+  const signals = parseAssistantSignals(text);
+  if (signals.seen || signals.like) applyAssistantSignals(signals, Date.now());
+  const visibleText = text ? stripVoiceCallControlMarkers(interceptIncomingCallMarker(interceptMemoryOperations(signals.text))) : "";
   const statusProcessed = visibleText
     ? extractAssistantStatus({ from:"ai", text:visibleText })
     : null;
@@ -10746,7 +10955,7 @@ async function consumeAnthropicStream(response, aiId, signal, options = {}){
     : null;
   reconcileStreamChunks(chunks, "sent", uncachedUsageTokens);
   await flushMessageCacheNow();
-  if (!interrupted) playReceiveSound();
+  if (!interrupted && (renderableText || toolUses.length)) playReceiveSound();
   return { text:renderableText, contentBlocks:cleanContentBlocks, toolUses, stopReason, interrupted, hangup:assistantRequestedHangup };
 }
 async function requestGateway(messages, systemContent, signal, options = {}){
@@ -10887,11 +11096,17 @@ async function apiSend(text, attachments, reservedHumanId, options = {}){
       contextArchiveConversationId = generationConversationId;
     }
     let contextRows = loadedRows;
-    const needsOlderArchive = hasMoreOlder && contextSourceUserCount(loadedRows) < requestedTurns;
-    if (needsOlderArchive && (!contextArchiveRows || contextArchiveTurns < requestedTurns)){
+    const loadedKeys = new Set(loadedRows.map(message => msgKey(message.id)));
+    const cachedContextKeys = new Set((contextArchiveRows || []).map(message => msgKey(message.id)));
+    const missingPendingLike = Array.from(pendingLikedMessageIds).some(id => !loadedKeys.has(id) && !cachedContextKeys.has(id));
+    const needsOlderArchive = (hasMoreOlder && contextSourceUserCount(loadedRows) < requestedTurns) || missingPendingLike;
+    if (needsOlderArchive && (!contextArchiveRows || contextArchiveTurns < requestedTurns || missingPendingLike)){
       try{
         const archivedRows = await readCachedMessages();
-        contextArchiveRows = contextSourceTail(archivedRows, requestedTurns);
+        const contextTail = contextSourceTail(archivedRows, requestedTurns);
+        const neededLikeRows = archivedRows.filter(message => pendingLikedMessageIds.has(msgKey(message.id)) && message.from === "ai");
+        const contextMap = new Map(contextTail.concat(neededLikeRows).map(message => [msgKey(message.id), message]));
+        contextArchiveRows = Array.from(contextMap.values()).sort((a,b) => sortId(a)-sortId(b));
         contextArchiveTurns = requestedTurns;
       }catch(error){
         console.warn("Using loaded chat rows because full context recovery failed", error);
@@ -10903,6 +11118,7 @@ async function apiSend(text, attachments, reservedHumanId, options = {}){
       contextRows = Array.from(mergedRows.values());
     }
     const messages = gatewayConversation(contextRows);
+    const injectedLikeIds = (messages.injectedLikeIds || []).slice();
     if (attachments && attachments.length && messages.length){
       const latestHuman = sortedMessages().filter(m => m.from === "human").pop();
       messages[messages.length - 1] = {
@@ -10914,6 +11130,7 @@ async function apiSend(text, attachments, reservedHumanId, options = {}){
     const systemMessage = messages[0] && messages[0].role === "system" ? messages[0] : null;
     const outboundMessages = systemMessage ? messages.slice(1) : messages;
     const systemContent = systemMessage ? systemMessage.content : "";
+    let outgoingLikesConsumed = false;
     for (let toolRound = 0; toolRound < 8; toolRound++){
       let response;
       try{
@@ -10921,6 +11138,12 @@ async function apiSend(text, attachments, reservedHumanId, options = {}){
       }catch(error){
         if (generationController.signal.aborted) return { id:humanId, aborted:true };
         throw error;
+      }
+      if (!outgoingLikesConsumed && injectedLikeIds.length){
+        injectedLikeIds.forEach(id => pendingLikedMessageIds.delete(id));
+        if (contextArchiveRows) contextArchiveRows = contextArchiveRows.filter(message => !injectedLikeIds.includes(msgKey(message.id)));
+        persistMessageLikes();
+        outgoingLikesConsumed = true;
       }
       const streamed = await consumeAnthropicStream(response, localMessageId(), generationController.signal, { ...options, conversationId:generationConversationId });
       finalText = stripVoiceCallControlMarkers(String(streamed.text || "").replace(/\[call\]/gi, ""));
@@ -11114,7 +11337,7 @@ if (window.visualViewport){
 /* Service Worker: version the script URL and bypass Safari's HTTP cache so an
    installed Home Screen app cannot stay pinned to an older shell indefinitely. */
 if ("serviceWorker" in navigator){
-  const SW_BUILD = "v155";
+  const SW_BUILD = "v156";
   const SW_RELOAD_KEY = `companion_sw_reloaded_${SW_BUILD}`;
   let swReloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
