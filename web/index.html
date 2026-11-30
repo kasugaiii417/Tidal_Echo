@@ -574,7 +574,7 @@
     padding: 8px 12px;
     border-radius: 16px;
     position: relative;
-    font-family: var(--font-cn);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
     font-size: clamp(14px, 1.55vw, 16px);
     font-weight: 500;
     line-height: 1.58;
@@ -11408,7 +11408,7 @@ if (window.visualViewport){
 /* Service Worker: version the script URL and bypass Safari's HTTP cache so an
    installed Home Screen app cannot stay pinned to an older shell indefinitely. */
 if ("serviceWorker" in navigator){
-  const SW_BUILD = "v160";
+  const SW_BUILD = "v161";
   const SW_RELOAD_KEY = `companion_sw_reloaded_${SW_BUILD}`;
   let swReloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
