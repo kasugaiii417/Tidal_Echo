@@ -606,15 +606,15 @@
   .row.human.seen-row{ flex-wrap:wrap; }
   .row.has-like{ padding-bottom:8px; }
   .like-badge{
-    position:absolute; right:6px; bottom:-8px; z-index:2;
+    position:absolute; right:-8px; bottom:-8px; z-index:2;
     display:grid; place-items:center; width:20px; height:20px; padding:0;
     border:1px solid rgba(139,30,45,.12); border-radius:50%;
     color:#8B1E2D; background:#fff; box-shadow:0 2px 7px rgba(24,32,40,.18);
     cursor:pointer; touch-action:manipulation; animation:none;
   }
   .like-badge.pop-in{ animation:likePop .25s cubic-bezier(.34,1.56,.64,1) both; }
-  .row.human .like-badge{ cursor:default; }
-  .like-badge svg{ display:block; width:14px; height:14px; fill:currentColor; }
+  .row.human .like-badge{ left:-8px; right:auto; cursor:default; }
+  .like-badge svg{ display:block; width:12px; height:12px; fill:currentColor; transform:translateY(-.2px); }
   .like-badge.is-unliking{ animation:likeOut .15s ease-in both; pointer-events:none; }
   @keyframes likePop{ 0%{ transform:scale(0); opacity:0; } 72%{ transform:scale(1.2); opacity:1; } 100%{ transform:scale(1); opacity:1; } }
   @keyframes likeOut{ to{ transform:scale(0); opacity:0; } }
@@ -777,7 +777,7 @@
     font-size:10.5px; line-height:1; text-align:right; white-space:nowrap;
     user-select:none; opacity:.82;
   }
-  /* 发送中:小时钟,转完即送达 → 同位换成 ✓✓ */
+  /* 发送中:小时钟;送达后移除状态图标 */
   .meta .tick.clock{ color: var(--tick); }
   .meta .tick.clock svg{ width: 1.05em; height: 1.05em; vertical-align: -0.18em; }
 
@@ -7133,11 +7133,11 @@ function findRenderedMessageRow(key){
   return scrollEl.querySelector(`[data-message-key="${cssEscape(key)}"]`);
 }
 
-function fillMeta(metaEl, ts, isAn){
-  metaEl.innerHTML = `<span>${fmtTime(ts)}</span>` + (isAn ? `<span class="tick">✓✓</span>` : "");
+function fillMeta(metaEl){
+  metaEl.textContent = "";
 }
 // 发送中的小时钟:两根指针绕表心转(SMIL,旋转中心写死(12,12),不依赖 transform-box,iOS 稳)。
-// reduce-motion 时给一只静止的钟。状态转 sent 后此节点按签名重建 → 同位换成 ✓✓。
+// reduce-motion 时给一只静止的钟；送达后钟图标随消息状态更新而移除。
 function sendingTickHtml(){
   const face = '<circle cx="12" cy="12" r="8.2"/>';
   const open = '<span class="tick clock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">';
@@ -7619,7 +7619,7 @@ function makeMessage(rowData){
   }
   if (atts.length){ bubble.classList.add("has-att"); if (!m.text) bubble.classList.add("att-only"); }
   const metaEl = bubble.querySelector(".meta");
-  if (metaEl && m.status === "sending") metaEl.innerHTML = stickerHtml ? sendingTickHtml() : `<span>${fmtTime(m.ts)}</span>` + sendingTickHtml();
+  if (metaEl && m.status === "sending") metaEl.innerHTML = sendingTickHtml();
   else if (metaEl && m.status === "failed"){
     metaEl.innerHTML = `<span class="fail">未送达 · 重试</span>`;
     const fail = metaEl.querySelector(".fail");
@@ -7629,7 +7629,7 @@ function makeMessage(rowData){
       inputEl.dispatchEvent(new Event("input"));
       doSend();
     });
-  }else if (metaEl && !stickerHtml && !(m.meta && m.meta.keepalive)) fillMeta(metaEl, m.ts, m.from === "human");
+  }else if (metaEl && !stickerHtml && !(m.meta && m.meta.keepalive)) fillMeta(metaEl);
   row.appendChild(bubble);
   if (m.from === "human" && m.meta && m.meta.seen_at){
     const seenStatus = document.createElement("span");
