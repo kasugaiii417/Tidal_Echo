@@ -93,12 +93,13 @@
     --avatar-size: clamp(32px, 5vw, 48px);
     --bubble-radius: clamp(14px, 2vw, 20px);
     --composer-h: clamp(44px, 6vw, 72px);
+    --composer-lower-offset: clamp(18px, 6vw, 26px);
     --message-bottom-gap: clamp(28px, 5vw, 56px);
     --motion-fast: 150ms;
     --motion-normal: 260ms;
     --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
     /* composer 占据的底部区域(含安全区/键盘):scroll 底 padding 与边缘渐隐共用同一来源,保持对齐 */
-    --composer-zone: calc(var(--composer-h) + 16px + env(safe-area-inset-bottom) + var(--ios-pwa-bottom-bleed) + var(--keyboard-offset));
+    --composer-zone: calc(var(--composer-h) + 16px + env(safe-area-inset-bottom) + var(--ios-pwa-bottom-bleed) + var(--keyboard-offset) - var(--composer-lower-offset));
     /* profile / settings — frosted glass, blends into the wallpaper */
     --card-bg: rgba(244,248,250,.42);
     --card-line: rgba(150,168,182,.12);
@@ -602,6 +603,11 @@
     color: var(--bubble-human-fg);
     border: 0;
     box-shadow: 0 10px 28px rgba(78, 94, 108, 0.08);
+  }
+  :root[data-claude-bubble-dark="on"] .row.ai .bubble:not(.sticker-layout):not(.lyric-share-layout){
+    background:#3D3935;
+    color:#EEE8E1;
+    font-weight:600;
   }
   .row.human.seen-row{ flex-wrap:wrap; }
   .row.has-like{ padding-bottom:10px; }
@@ -1182,7 +1188,7 @@
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: calc(0px - var(--composer-lower-offset));
     z-index: 100;
     width: min(100vw, var(--ref-width));
     margin: 0 auto;
@@ -1204,9 +1210,9 @@
   .floatbtn:hover{ color: var(--text); }
   .floatbtn svg{ width: clamp(20px, 2.8vw, 28px); height: clamp(20px, 2.8vw, 28px); display:block; }
   .floatbtn.send{
-    background: var(--send-bg);
+    background: #7B679A;
     color:#ffffff;
-    box-shadow: 0 16px 32px rgba(41, 60, 78, 0.22);
+    box-shadow: 0 16px 32px rgba(71, 54, 94, 0.24);
   }
   .floatbtn.send:hover{ color:#ffffff; }
   .floatbtn.send:active{ transform: scale(.97); }      /* 发送键按压:轻收 3%(比通用 .floatbtn 的 .9 克制) */
@@ -1469,6 +1475,9 @@
   .token-usage-setting{ display:flex; align-items:center; justify-content:space-between; gap:14px; margin-top:13px; padding-top:13px; border-top:1px solid var(--hairline); }
   .token-usage-label{ color:var(--text-soft); font-size:12px; }
   .token-usage-setting .segmented{ width:116px; flex:none; }
+  .settings-toggle-pair{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:13px; padding-top:13px; border-top:1px solid var(--hairline); }
+  .settings-toggle-pair .token-usage-setting{ min-width:0; margin:0; padding:0; border:0; align-items:stretch; flex-direction:column; gap:7px; }
+  .settings-toggle-pair .token-usage-setting .segmented{ width:100%; flex:auto; }
 
   /* segmented control */
   .segmented{
@@ -2887,11 +2896,20 @@
           <div class="custom-wall-opacity-head"><span>自定义背景透明度</span><span id="customWallOpacityLabel">100%</span></div>
           <input class="context-slider custom-wall-slider" id="customWallOpacity" type="range" min="0" max="100" value="100" aria-label="自定义聊天背景透明度">
         </div>
-        <div class="token-usage-setting">
-          <span class="token-usage-label">Uncached tokens</span>
-          <div class="segmented" id="tokenUsageSeg" role="group" aria-label="显示每次请求未缓存的输入与输出 token">
-            <button type="button" data-val="off">关</button>
-            <button type="button" data-val="on">开</button>
+        <div class="settings-toggle-pair">
+          <div class="token-usage-setting">
+            <span class="token-usage-label">Uncached tokens</span>
+            <div class="segmented" id="tokenUsageSeg" role="group" aria-label="显示每次请求未缓存的输入与输出 token">
+              <button type="button" data-val="off">关</button>
+              <button type="button" data-val="on">开</button>
+            </div>
+          </div>
+          <div class="token-usage-setting">
+            <span class="token-usage-label">Claude 深色气泡</span>
+            <div class="segmented" id="claudeBubbleDarkSeg" role="group" aria-label="Claude 气泡深色模式">
+              <button type="button" data-val="off">关</button>
+              <button type="button" data-val="on">开</button>
+            </div>
           </div>
         </div>
       </section>
@@ -3549,6 +3567,7 @@ const humanAvatarInput = $("#humanAvatarInput"), humanAvatarBtn = $("#humanAvata
 const customWallInput = $("#customWallInput"), customWallUpload = $("#customWallUpload"), customWallReset = $("#customWallReset");
 const customWallOpacity = $("#customWallOpacity"), customWallOpacityLabel = $("#customWallOpacityLabel");
 const tokenUsageSeg = $("#tokenUsageSeg");
+const claudeBubbleDarkSeg = $("#claudeBubbleDarkSeg");
 const peerNameEl = $("#peerName"), profilePanel = $("#profilePanel");
 const profileClose = $("#profileClose"), moreBtn = $("#moreBtn");
 const profileAvatarBtn = $("#profileAvatarBtn"), profileNameEl = $("#profileName");
@@ -4772,6 +4791,19 @@ if (tokenUsageSeg) tokenUsageSeg.addEventListener("click", event => {
   try{ localStorage.setItem(OUTPUT_TOKENS_KEY, showOutputTokens ? "on" : "off"); }catch(_){}
   syncTokenUsageSeg();
   scheduleRender({ preserveAnchor:true });
+});
+const CLAUDE_BUBBLE_DARK_KEY = "companion_claude_bubble_dark";
+function setClaudeBubbleDark(enabled){
+  const on = !!enabled;
+  document.documentElement.toggleAttribute("data-claude-bubble-dark", on);
+  if (on) document.documentElement.setAttribute("data-claude-bubble-dark", "on");
+  try{ localStorage.setItem(CLAUDE_BUBBLE_DARK_KEY, on ? "on" : "off"); }catch(_){ }
+  if (claudeBubbleDarkSeg) claudeBubbleDarkSeg.querySelectorAll("button").forEach(button => button.classList.toggle("active", (button.dataset.val === "on") === on));
+}
+setClaudeBubbleDark(localStorage.getItem(CLAUDE_BUBBLE_DARK_KEY) === "on");
+if (claudeBubbleDarkSeg) claudeBubbleDarkSeg.addEventListener("click", event => {
+  const button = event.target.closest("button[data-val]");
+  if (button) setClaudeBubbleDark(button.dataset.val === "on");
 });
 if (customWallUpload) customWallUpload.addEventListener("click", () => customWallInput && customWallInput.click());
 if (customWallInput) customWallInput.addEventListener("change", async () => {
@@ -8281,6 +8313,9 @@ window.addEventListener("keydown", event => {
   let pressAttachmentIndex = null;
   let startX = 0, startY = 0;
   let swallowClick = false;   // 长按弹出后,iOS 会补发一个合成 click → 吞掉它,免得菜单刚开就被关
+  let suppressNextSelectionClick = false;
+  let selectionAnchorKey = null;
+  let selectionRangeEstablished = false;
 
   const isOpen = () => menu.classList.contains("open");
   function clearPress(){ if (pressTimer){ clearTimeout(pressTimer); pressTimer = null; } pressBubble = null; pressAttachmentIndex = null; }
@@ -8310,17 +8345,43 @@ window.addEventListener("keydown", event => {
     const normalized = msgKey(key);
     if (selectedMessageKeys.has(normalized)) selectedMessageKeys.delete(normalized);
     else if (messageByKey.has(normalized)) selectedMessageKeys.add(normalized);
+    if (!selectedMessageKeys.has(normalized) && normalized === selectionAnchorKey && !selectionRangeEstablished) selectionAnchorKey = null;
     refreshSelection();
+  }
+  function selectRangeTo(key){
+    const ordered = sortedMessages();
+    const anchor = ordered.findIndex(message => msgKey(message._key) === selectionAnchorKey);
+    const endpoint = ordered.findIndex(message => msgKey(message._key) === msgKey(key));
+    if (anchor < 0 || endpoint < 0){ toggleSelected(key); selectionRangeEstablished = true; return; }
+    selectedMessageKeys.clear();
+    for (let index = Math.min(anchor,endpoint); index <= Math.max(anchor,endpoint); index++) selectedMessageKeys.add(msgKey(ordered[index]._key));
+    selectionRangeEstablished = true;
+    refreshSelection();
+  }
+  function selectMessageByTap(key){
+    const normalized = msgKey(key);
+    if (!selectionAnchorKey){
+      selectionAnchorKey = normalized;
+      selectedMessageKeys.add(normalized);
+      refreshSelection();
+      return;
+    }
+    if (!selectionRangeEstablished && normalized !== selectionAnchorKey){ selectRangeTo(normalized); return; }
+    toggleSelected(normalized);
   }
   function startSelection(key){
     messageSelectionActive = true;
     selectedMessageKeys.clear();
-    if (key != null && messageByKey.has(msgKey(key))) selectedMessageKeys.add(msgKey(key));
+    selectionAnchorKey = key != null && messageByKey.has(msgKey(key)) ? msgKey(key) : null;
+    selectionRangeEstablished = false;
+    if (selectionAnchorKey) selectedMessageKeys.add(selectionAnchorKey);
     refreshSelection();
   }
   function stopSelection(){
     messageSelectionActive = false;
     selectedMessageKeys.clear();
+    selectionAnchorKey = null;
+    selectionRangeEstablished = false;
     refreshSelection();
   }
   window.clearMessageSelection = stopSelection;
@@ -8329,7 +8390,12 @@ window.addEventListener("keydown", event => {
     if (isOpen()) return;
     const info = bubbleInfo(bubble);
     if (!info) return;
-    if (messageSelectionActive && attachmentIndex == null){ toggleSelected(info.key); return; }
+    if (messageSelectionActive && attachmentIndex == null){
+      selectMessageByTap(info.key);
+      suppressNextSelectionClick = true;
+      setTimeout(() => { suppressNextSelectionClick = false; }, 500);
+      return;
+    }
     try{ const ae = document.activeElement; if (ae && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT")) ae.blur(); }catch(_){}  // 聚焦的输入框长按时会弹自己的原生菜单 → 先失焦
     openKey = info.key;
     openAttachmentIndex = Number.isInteger(attachmentIndex) ? attachmentIndex : null;
@@ -8498,11 +8564,12 @@ window.addEventListener("keydown", event => {
 
   scrollEl.addEventListener("click", e => {
     if (!messageSelectionActive) return;
+    if (suppressNextSelectionClick){ suppressNextSelectionClick = false; e.preventDefault(); return; }
     if (e.target.closest("a,button,input,textarea,video,audio,.message-code-preview")) return;
     const row = e.target.closest("[data-message-key]");
     if (!row || !scrollEl.contains(row)) return;
     e.preventDefault();
-    toggleSelected(row.dataset.messageKey);
+    selectMessageByTap(row.dataset.messageKey);
   });
   if (selectBar) selectBar.addEventListener("click", e => {
     const action = e.target.closest("[data-selection-act]")?.dataset.selectionAct;
@@ -11338,7 +11405,7 @@ if (window.visualViewport){
 /* Service Worker: version the script URL and bypass Safari's HTTP cache so an
    installed Home Screen app cannot stay pinned to an older shell indefinitely. */
 if ("serviceWorker" in navigator){
-  const SW_BUILD = "v156";
+  const SW_BUILD = "v158";
   const SW_RELOAD_KEY = `companion_sw_reloaded_${SW_BUILD}`;
   let swReloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
