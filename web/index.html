@@ -15,6 +15,7 @@
 <link href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc@5/400.min.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc@5/500.min.css" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/@fontsource/pinyon-script@5/400.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/@fontsource/unifrakturcook@5/700.min.css" rel="stylesheet">
 <meta name="theme-color" content="#F4F4F5">
 <!-- Let standalone iOS paint the page beneath the status-bar safe area. The
      explicit capability flag is required by older/mobile Safari builds before
@@ -226,9 +227,9 @@
     padding: 0 76px;
   }
   .peerpill .name{
-    font-family: var(--font-cn);
+    font-family: "UnifrakturCook", var(--font-cn);
     font-size: clamp(19px, 3.1vw, 29px);
-    font-weight: 500;
+    font-weight: 700;
     color: var(--text);
     letter-spacing: 0;
     text-shadow: 0 1px 18px rgba(255,255,255,0.3);
@@ -11408,7 +11409,7 @@ if (window.visualViewport){
 /* Service Worker: version the script URL and bypass Safari's HTTP cache so an
    installed Home Screen app cannot stay pinned to an older shell indefinitely. */
 if ("serviceWorker" in navigator){
-  const SW_BUILD = "v161";
+  const SW_BUILD = "v162";
   const SW_RELOAD_KEY = `companion_sw_reloaded_${SW_BUILD}`;
   let swReloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
