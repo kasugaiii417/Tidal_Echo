@@ -10730,7 +10730,11 @@ function gatewayContentForMessage(m, includeTimestamp = false){
   const atts = (m.meta && Array.isArray(m.meta.attachments)) ? m.meta.attachments : [];
   const voicePrefix = m.from === "human" && (m.voice || (m.meta && m.meta.voice)) ? "[voice call] " : "";
   const prefix = voicePrefix + (includeTimestamp ? `${gatewayLocalTime(m.ts)} ` : "");
-  let messageText = m.from === "ai" ? assistantDisplayText(m) : (m.text || "");
+  // Keep the voice marker in Claude's transcript while assistantDisplayText
+  // continues to hide it from every user-facing rendering path.
+  let messageText = m.from === "ai"
+    ? (assistantVoiceText(m.text) !== null ? String(m.text || "").trim() : assistantDisplayText(m))
+    : (m.text || "");
   if (m.from === "ai" && m.meta && m.meta.keepalive){
     messageText = `[keepalive message]${messageText ? `\n${messageText}` : ""}`;
     const calls = keepaliveToolCalls(m);
