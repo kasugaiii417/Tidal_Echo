@@ -9510,16 +9510,34 @@ function renderConversationList(){
 const conversationSearchCache = new Map();
 let conversationSearchRun = 0, conversationSearchTimer = null;
 async function readConversationSearchMessages(id){
-  const [indexed,recent,journal] = await Promise.all([
-    readConversationIndexed(id),
-    readConversationRecentIndexed(id),
-    readMessageJournal(id)
-  ]);
+  const [indexed,journal] = await Promise.all([readConversationIndexed(id),readMessageJournal(id)]);
+  const local = readConversationLocal(id), merged = new Map();
+  [...(indexed || []),...(local || []),...(journal || [])].forEach(message => {
+    if (!message || message.id == null) return;
+    const key = msgKey(message.id);
+    if (deletedKeys.has(key)) merged.delete(key); else merged.set(key,message);
+  });
+  if (!merged.size && id === DEFAULT_CONVERSATION_ID){
+    (await readLegacyMessages()).forEach(message => {
+      if (message && message.id != null && !deletedKeys.has(msgKey(message.id))) merged.set(msgKey(message.id),message);
+    });
+  }
+  return Array.from(merged.values()).sort((a,b) => (msgNum(a.id) - msgNum(b.id)) || ((Date.parse(a.ts) || 0) - (Date.parse(b.ts) || 0)));
+}
+async function readConversationForExport(id){
+  if (id === activeConversationId) await flushMessageCacheNow();
+  else await flushMessageJournalWrites();
+  await conversationWriteChain.catch(() => {});
+  const indexed = await readConversationIndexed(id);
+  const known = knownConversationCount(id);
+  if (indexed !== null && known > 0 && indexed.length >= known && !hasConversationLocalSnapshot(id)) return indexed;
+  const [recent,journal] = await Promise.all([readConversationRecentIndexed(id),readMessageJournal(id)]);
   const local = readConversationLocal(id), merged = new Map();
   [...(indexed || []),...((recent && recent.messages) || []),...(local || []),...(journal || [])].forEach(message => {
     if (!message || message.id == null) return;
     const key = msgKey(message.id);
-    if (deletedKeys.has(key)) merged.delete(key); else merged.set(key,message);
+    if (deletedKeys.has(key)) merged.delete(key);
+    else merged.set(key,message.status === "sending" ? { ...message,status:"sent" } : message);
   });
   if (!merged.size && id === DEFAULT_CONVERSATION_ID){
     (await readLegacyMessages()).forEach(message => {
@@ -9902,16 +9920,15 @@ function closeExportPicker(){
 }
 async function openExportPicker(){
   if (!exportPicker || !exportPickerList) return;
-  await flushMessageCacheNow();
   const rows = conversations.slice().sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
-  const snapshots = await Promise.all(rows.map(conversation => readConversationSearchMessages(conversation.id)));
-  exportPickerList.innerHTML = rows.map((conversation, index) => {
-    const messages = snapshots[index] || [];
+  exportPickerList.innerHTML = rows.map(conversation => {
+    const messageCount = knownConversationCount(conversation.id);
+    const messageCountLabel = messageCount ? `${messageCount} messages` : (conversation.preview ? "Messages saved" : "0 messages");
     return `<button class="import-picker-row" type="button" data-export-conversation="${escapeHtml(conversation.id)}">
       <span aria-hidden="true">⇧</span>
       <span class="import-picker-copy">
         <span class="import-picker-name">${escapeHtml(conversation.title || "新对话")}</span>
-        <span class="import-picker-meta">${escapeHtml(new Date(conversation.updatedAt || Date.now()).toLocaleString())} · ${messages.length} messages</span>
+        <span class="import-picker-meta">${escapeHtml(new Date(conversation.updatedAt || Date.now()).toLocaleString())} · ${escapeHtml(messageCountLabel)}</span>
         <span class="import-picker-preview">${escapeHtml(conversation.preview || "还没有消息")}</span>
       </span>
     </button>`;
@@ -9921,11 +9938,7 @@ async function openExportPicker(){
 async function exportConversation(id){
   const conversation = conversations.find(item => item.id === id);
   if (!conversation) return;
-  if (id === activeConversationId){
-    await flushMessageCacheNow();
-  }
-  await flushMessageJournalWrites();
-  const storedMessages = await readConversationSearchMessages(id);
+  const storedMessages = await readConversationForExport(id);
   const exportedMessages = storedMessages.map(message => ({
     id:message.id,
     role:message.from === "human" ? "user" : "assistant",
@@ -11673,7 +11686,7 @@ if (window.visualViewport){
 /* Service Worker: version the script URL and bypass Safari's HTTP cache so an
    installed Home Screen app cannot stay pinned to an older shell indefinitely. */
 if ("serviceWorker" in navigator){
-  const SW_BUILD = "v167";
+  const SW_BUILD = "v168";
   const SW_RELOAD_KEY = `companion_sw_reloaded_${SW_BUILD}`;
   let swReloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
