@@ -1448,6 +1448,10 @@
     color: var(--text-soft); font-size:12.5px;
     margin-bottom:11px; letter-spacing:.01em;
   }
+  .daily-budget-summary{ display:flex; align-items:baseline; justify-content:space-between; gap:12px; color:var(--text); font-size:13px; font-weight:550; }
+  .daily-budget-percent{ color:var(--text-faint); font-size:11.5px; font-weight:400; }
+  .daily-budget-track{ height:7px; margin-top:10px; overflow:hidden; border-radius:999px; background:var(--seg-track); }
+  .daily-budget-fill{ width:0; height:100%; border-radius:inherit; background:var(--accent); transition:width .25s ease; }
   .info-i{
     width:14px; height:14px; flex:none; border-radius:50%;
     border:1px solid var(--info-ring); color: var(--text-faint);
@@ -2980,6 +2984,18 @@
         </div>
       </section>
 
+      <section class="settings-card" aria-labelledby="dailyBudgetTitle">
+        <div class="settings-label" id="dailyBudgetTitle">Daily Request Budget</div>
+        <div class="daily-budget-summary">
+          <span id="dailyBudgetCount">0 / 100 requests</span>
+          <span class="daily-budget-percent" id="dailyBudgetPercent">0%</span>
+        </div>
+        <div class="daily-budget-track" role="progressbar" id="dailyBudgetProgress" aria-label="Today's model requests" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="daily-budget-fill" id="dailyBudgetFill"></div>
+        </div>
+        <div class="push-hint">Daily limit: 100 requests</div>
+      </section>
+
       <!-- swap（占位 · 假按键）-->
       <button class="action-row" id="swapRow" type="button">
         <span class="action-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4 3 8l4 4"/><path d="M3 8h13a4 4 0 0 1 4 4"/><path d="m17 20 4-4-4-4"/><path d="M21 16H8a4 4 0 0 1-4-4"/></svg></span>
@@ -3494,6 +3510,111 @@ const TOOLS = [
     }
   }
 ];
+const TOOL_RESULT_TOKEN_LIMIT = 20000;
+const TOOL_RESULT_TRUNCATION_MARKER = "[Tool result truncated: exceeded 20,000 token limit]";
+// Conservative dependency-free estimate: short ASCII alphanumeric chunks, with
+// CJK/emoji/code points and punctuation counted individually instead of using
+// a raw character cutoff. This intentionally leaves tokenizer variance headroom.
+function estimateToolResultTokens(value){
+  const text = String(value == null ? "" : value);
+  let tokens = 0, asciiRun = 0, whitespaceRun = 0;
+  const flushAscii = () => { if (asciiRun){ tokens += Math.ceil(asciiRun / 3); asciiRun = 0; } };
+  const flushWhitespace = () => { if (whitespaceRun){ tokens += Math.ceil(whitespaceRun / 2); whitespaceRun = 0; } };
+  for (const char of text){
+    const code = char.codePointAt(0);
+    if ((code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)){
+      flushWhitespace(); asciiRun++; continue;
+    }
+    flushAscii();
+    if (/\s/u.test(char)){ whitespaceRun++; continue; }
+    flushWhitespace();
+    if ((code >= 0x3400 && code <= 0x9fff) || (code >= 0xf900 && code <= 0xfaff) ||
+        (code >= 0x3040 && code <= 0x30ff) || (code >= 0xac00 && code <= 0xd7af) ||
+        code > 0xffff){ tokens++; continue; }
+    tokens++;
+  }
+  flushAscii(); flushWhitespace();
+  return tokens;
+}
+function truncatePlainToolResult(text, tokenBudget){
+  if (estimateToolResultTokens(text) <= tokenBudget) return text;
+  const marker = TOOL_RESULT_TRUNCATION_MARKER;
+  if (tokenBudget <= estimateToolResultTokens(marker)) return marker;
+  const chars = Array.from(String(text));
+  let low = 0, high = chars.length, best = `\n\n${marker}`;
+  while (low <= high){
+    const keep = Math.floor((low + high) / 2);
+    const headCount = Math.ceil(keep * 0.85);
+    const tailCount = keep - headCount;
+    const candidate = `${chars.slice(0,headCount).join("")}\n\n${marker}${tailCount ? `\n\n${chars.slice(-tailCount).join("")}` : ""}`;
+    if (estimateToolResultTokens(candidate) <= tokenBudget){ best = candidate; low = keep + 1; }
+    else high = keep - 1;
+  }
+  return best;
+}
+function truncateStructuredToolResult(text, parsed, tokenBudget){
+  const marker = TOOL_RESULT_TRUNCATION_MARKER;
+  if (Array.isArray(parsed)){
+    const kept = [];
+    for (const item of parsed){
+      const candidate = JSON.stringify([...kept,item,marker]);
+      if (estimateToolResultTokens(candidate) > tokenBudget) break;
+      kept.push(item);
+    }
+    return JSON.stringify([...kept,marker]);
+  }
+  if (parsed && typeof parsed === "object"){
+    const noteKeyBase = "_tool_result_note";
+    let noteKey = noteKeyBase;
+    while (Object.prototype.hasOwnProperty.call(parsed,noteKey)) noteKey += "_";
+    const kept = {};
+    for (const key of Object.keys(parsed)){
+      const candidate = { ...kept, [key]:parsed[key], [noteKey]:marker };
+      if (estimateToolResultTokens(JSON.stringify(candidate)) <= tokenBudget) kept[key] = parsed[key];
+    }
+    kept[noteKey] = marker;
+    const output = JSON.stringify(kept);
+    return estimateToolResultTokens(output) <= tokenBudget ? output : JSON.stringify({ [noteKey]:marker });
+  }
+  if (typeof parsed === "string"){
+    const clipped = truncatePlainToolResult(parsed,Math.max(1,tokenBudget - 2));
+    const output = JSON.stringify(clipped);
+    if (estimateToolResultTokens(output) <= tokenBudget) return output;
+  }
+  return truncatePlainToolResult(text,tokenBudget);
+}
+function truncateToolResult(text, tokenBudget){
+  const raw = String(text == null ? "" : text);
+  if (estimateToolResultTokens(raw) <= tokenBudget) return raw;
+  let parsed;
+  try{ parsed = JSON.parse(raw); return truncateStructuredToolResult(raw,parsed,tokenBudget); }
+  catch(_){ return truncatePlainToolResult(raw,tokenBudget); }
+}
+function limitToolExecutionResults(executions, previousMessages = []){
+  const entries = [];
+  previousMessages.forEach(message => {
+    if (!message || message.role !== "user" || !Array.isArray(message.content)) return;
+    message.content.forEach(block => {
+      if (block && block.type === "tool_result") entries.push({ get:() => block.content, set:value => { block.content = value; } });
+    });
+  });
+  executions.forEach(execution => entries.push({ get:() => execution.result, set:value => { execution.result = value; } }));
+  const individual = entries.map(entry => Math.min(TOOL_RESULT_TOKEN_LIMIT,estimateToolResultTokens(entry.get())));
+  let total = individual.reduce((sum,count) => sum + count,0);
+  let budgets = individual.slice();
+  if (total > TOOL_RESULT_TOKEN_LIMIT){
+    let low = 0, high = TOOL_RESULT_TOKEN_LIMIT;
+    while (low < high){
+      const middle = Math.ceil((low + high) / 2);
+      const needed = individual.reduce((sum,count) => sum + Math.min(count,middle),0);
+      if (needed <= TOOL_RESULT_TOKEN_LIMIT) low = middle;
+      else high = middle - 1;
+    }
+    budgets = individual.map(count => Math.min(count,low));
+  }
+  entries.forEach((entry,index) => entry.set(truncateToolResult(entry.get(),budgets[index])));
+  return executions;
+}
 const USE_MOCK  = false;          // true = self-contained demo with fake data (no backend needed)
 const LS_KEY    = "companion_secret";
 const MESSAGE_LIKES_KEY = "companion_message_likes_v1";
@@ -6442,7 +6563,8 @@ bottomSpacer.className = "v-spacer";
 
 function tsMs(m){ return new Date(m.ts).getTime(); }
 
-const TZ = "America/Los_Angeles";  // pin all timestamps to Los Angeles time, independent of device TZ
+// Follow the device's configured time zone (for example, LA or Shanghai).
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 function fmtTime(ts){
   return new Date(ts).toLocaleTimeString("zh-CN", { hour:"2-digit", minute:"2-digit", hour12:false, timeZone:TZ });
 }
@@ -8685,6 +8807,119 @@ function openMessageDb(){
     req.onblocked = () => { if (!settled){ settled = true; clearTimeout(timer); reject(new Error("indexedDB open blocked")); } };
   });
 }
+const DAILY_BUDGET_LIMIT = 100;
+const DAILY_BUDGET_WARNING = 80;
+const DAILY_BUDGET_RECORD_ID = "__daily_request_budget_v1__";
+const DAILY_BUDGET_SYNC_KEY = "companion_daily_budget_sync_v1";
+const DAILY_BUDGET_RESERVATION_MAX_AGE = 4 * 60 * 60 * 1000;
+let dailyBudgetMidnightTimer = null;
+let dailyBudgetChannel = null;
+try{ if ("BroadcastChannel" in window) dailyBudgetChannel = new BroadcastChannel("companion_daily_budget_v1"); }catch(_){ }
+function dailyBudgetLocalDate(date = new Date()){
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+}
+function emptyDailyBudget(date = dailyBudgetLocalDate()){
+  return { date, count:0, warned:false, reservations:{} };
+}
+function normalizeDailyBudget(record, today = dailyBudgetLocalDate(), now = Date.now()){
+  const state = record && record.date === today
+    ? { date:today, count:Math.max(0,Math.min(DAILY_BUDGET_LIMIT,Number(record.count) || 0)), warned:!!record.warned, reservations:{ ...(record.reservations || {}) } }
+    : emptyDailyBudget(today);
+  Object.keys(state.reservations).forEach(id => {
+    if (!Number.isFinite(Number(state.reservations[id])) || now - Number(state.reservations[id]) > DAILY_BUDGET_RESERVATION_MAX_AGE) delete state.reservations[id];
+  });
+  return state;
+}
+function paintDailyBudget(state){
+  const count = Math.max(0,Math.min(DAILY_BUDGET_LIMIT,Number(state && state.count) || 0));
+  const percent = Math.round(count / DAILY_BUDGET_LIMIT * 100);
+  const countEl = $("#dailyBudgetCount");
+  const percentEl = $("#dailyBudgetPercent");
+  const fillEl = $("#dailyBudgetFill");
+  const progressEl = $("#dailyBudgetProgress");
+  if (countEl) countEl.textContent = `${count} / ${DAILY_BUDGET_LIMIT} requests`;
+  if (percentEl) percentEl.textContent = `${percent}%`;
+  if (fillEl) fillEl.style.width = `${percent}%`;
+  if (progressEl) progressEl.setAttribute("aria-valuenow",String(count));
+}
+function announceDailyBudgetChange(state){
+  paintDailyBudget(state);
+  try{ dailyBudgetChannel && dailyBudgetChannel.postMessage({ type:"changed", date:state.date, count:state.count }); }catch(_){ }
+  try{ localStorage.setItem(DAILY_BUDGET_SYNC_KEY,`${state.date}:${state.count}:${Date.now()}`); }catch(_){ }
+}
+async function transactDailyBudget(update){
+  const db = await openMessageDb();
+  return new Promise((resolve,reject) => {
+    const tx = db.transaction(CACHE_STORE,"readwrite");
+    const store = tx.objectStore(CACHE_STORE);
+    const request = store.get(DAILY_BUDGET_RECORD_ID);
+    let output;
+    request.onsuccess = () => {
+      try{
+        const state = normalizeDailyBudget(request.result);
+        output = update(state) || {};
+        store.put({ id:DAILY_BUDGET_RECORD_ID, ...state });
+      }catch(error){ try{ tx.abort(); }catch(_){ } reject(error); }
+    };
+    tx.oncomplete = () => { db.close(); resolve({ ...(output || {}), state:output && output.state ? output.state : null }); };
+    tx.onerror = () => { const error = tx.error || new Error("daily request budget storage failed"); db.close(); reject(error); };
+    tx.onabort = () => { const error = tx.error || new Error("daily request budget storage aborted"); db.close(); reject(error); };
+  });
+}
+function dailyBudgetSnapshot(state){ return { date:state.date, count:state.count, warned:state.warned, reserved:Object.keys(state.reservations).length }; }
+async function refreshDailyBudget({ claimWarning = true } = {}){
+  const result = await transactDailyBudget(state => {
+    let showWarning = false;
+    if (claimWarning && state.count >= DAILY_BUDGET_WARNING && !state.warned){ state.warned = true; showWarning = true; }
+    return { state:dailyBudgetSnapshot(state), showWarning };
+  });
+  paintDailyBudget(result.state);
+  if (result.showWarning) showToast("You've used 80% of today's request budget.");
+  return result.state;
+}
+function scheduleDailyBudgetMidnightRefresh(){
+  if (dailyBudgetMidnightTimer) clearTimeout(dailyBudgetMidnightTimer);
+  const now = new Date();
+  const midnight = new Date(now.getFullYear(),now.getMonth(),now.getDate() + 1,0,0,1);
+  dailyBudgetMidnightTimer = setTimeout(() => {
+    void refreshDailyBudget().catch(error => console.warn("Daily budget reset failed",error));
+    scheduleDailyBudgetMidnightRefresh();
+  },Math.max(1000,Math.min(midnight.getTime() - now.getTime(),24 * 60 * 60 * 1000)));
+}
+async function reserveDailyBudgetRequest(){
+  const token = (window.crypto && window.crypto.randomUUID) ? window.crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const result = await transactDailyBudget(state => {
+    const used = state.count + Object.keys(state.reservations).length;
+    if (used >= DAILY_BUDGET_LIMIT) return { allowed:false, state:dailyBudgetSnapshot(state) };
+    state.reservations[token] = Date.now();
+    return { allowed:true, date:state.date, state:dailyBudgetSnapshot(state) };
+  });
+  announceDailyBudgetChange(result.state);
+  if (!result.allowed){
+    showToast("Today's request budget has been reached. It will reset at local midnight.");
+    throw new Error("daily-request-budget-reached");
+  }
+  return { token, date:result.date, finished:false };
+}
+async function finishDailyBudgetRequest(ticket, completed){
+  if (!ticket || ticket.finished) return;
+  const result = await transactDailyBudget(state => {
+    const reserved = ticket.date === state.date && Object.prototype.hasOwnProperty.call(state.reservations,ticket.token);
+    if (reserved){
+      delete state.reservations[ticket.token];
+      if (completed) state.count = Math.min(DAILY_BUDGET_LIMIT,state.count + 1);
+    }
+    let showWarning = false;
+    if (completed && state.count >= DAILY_BUDGET_WARNING && !state.warned){ state.warned = true; showWarning = true; }
+    return { state:dailyBudgetSnapshot(state), showWarning };
+  });
+  ticket.finished = true;
+  announceDailyBudgetChange(result.state);
+  if (result.showWarning) showToast("You've used 80% of today's request budget.");
+}
+function syncDailyBudgetAcrossTabs(){ void refreshDailyBudget({ claimWarning:true }).catch(error => console.warn("Daily budget sync failed",error)); }
+if (dailyBudgetChannel) dailyBudgetChannel.onmessage = syncDailyBudgetAcrossTabs;
+window.addEventListener("storage", event => { if (event.key === DAILY_BUDGET_SYNC_KEY) syncDailyBudgetAcrossTabs(); });
 function journalMessageRecord(conversationId, message){
   const messageId = msgKey(message && message.id);
   return {
@@ -10864,6 +11099,7 @@ async function consumeAnthropicStream(response, aiId, signal, options = {}){
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "", eventName = "", dataLines = [], text = "";
+  let messageStopped = false;
   let stopReason = null;
   const contentBlocks = [];
   const blocksByIndex = new Map();
@@ -10932,6 +11168,7 @@ async function consumeAnthropicStream(response, aiId, signal, options = {}){
     if (raw === "[DONE]") return;
     try{
       const ev = JSON.parse(raw);
+      if (eventName === "message_stop" || ev.type === "message_stop") messageStopped = true;
       const usageBlocks = [ev && ev.message && ev.message.usage, ev && ev.usage].filter(Boolean);
       usageBlocks.forEach(usage => {
         const usageInputTokens = Number(usage.input_tokens);
@@ -11000,6 +11237,7 @@ async function consumeAnthropicStream(response, aiId, signal, options = {}){
   if (signal && signal.aborted) interrupted = true;
   if (buffer.startsWith("data:")) dataLines.push(buffer.slice(5).trimStart());
   flush();
+  if (!messageStopped) interrupted = true;
   if (streamPaintTimer){ clearTimeout(streamPaintTimer); streamPaintTimer = null; }
   if (streamCheckpointTimer){ clearTimeout(streamCheckpointTimer); streamCheckpointTimer = null; }
   const cleanContentBlocks = contentBlocks.filter(Boolean).map(block => {
@@ -11151,6 +11389,7 @@ function renderToolExecution(execution){
 async function apiSend(text, attachments, reservedHumanId, options = {}){
   if (currentConversation() && currentConversation().readOnly) throw new Error("read-only conversation");
   if (USE_MOCK) return Mock.send(text || "");
+  const budgetTicket = await reserveDailyBudgetRequest();
   const humanId = Number(reservedHumanId) > 0 ? Number(reservedHumanId) : localMessageId();
   const generationConversationId = activeConversationId;
   const generationController = options.controller || new AbortController();
@@ -11224,12 +11463,15 @@ async function apiSend(text, attachments, reservedHumanId, options = {}){
         outgoingLikesConsumed = true;
       }
       const streamed = await consumeAnthropicStream(response, localMessageId(), generationController.signal, { ...options, conversationId:generationConversationId });
+      if (!streamed.interrupted && !generationController.signal.aborted && !budgetTicket.finished){
+        await finishDailyBudgetRequest(budgetTicket,true);
+      }
       finalText = stripVoiceCallControlMarkers(String(streamed.text || "").replace(/\[call\]/gi, ""));
       assistantRequestedHangup = assistantRequestedHangup || !!streamed.hangup;
       if (streamed.interrupted || generationController.signal.aborted) return { id:humanId, aborted:true };
       if (!streamed.toolUses.length) break;
       outboundMessages.push({ role:"assistant", content:streamed.contentBlocks });
-      const executions = await Promise.all(streamed.toolUses.map(toolUse => executeFetchTool(toolUse, generationController.signal)));
+      const executions = limitToolExecutionResults(await Promise.all(streamed.toolUses.map(toolUse => executeFetchTool(toolUse, generationController.signal))),outboundMessages);
       if (executions.some(execution => !execution.error && musicIsAnnotationWriteUrl(execution.url))){
         musicScheduleAnnotationRefresh();
       }
@@ -11249,6 +11491,10 @@ async function apiSend(text, attachments, reservedHumanId, options = {}){
     }
     return { id:humanId, text:finalText, hangup:assistantRequestedHangup };
   }finally{
+    if (!budgetTicket.finished){
+      try{ await finishDailyBudgetRequest(budgetTicket,false); }
+      catch(error){ console.warn("Could not release daily request budget reservation",error); }
+    }
     if (!options.voice && activeGenerationController === generationController){
       activeGenerationController = null;
       setGenerationButton(false);
@@ -11290,6 +11536,11 @@ function startRealtime(){ connected = true; setConn("online"); }
 
 async function init(){
   if (!secret){ showLogin(); return; }
+  scheduleDailyBudgetMidnightRefresh();
+  void refreshDailyBudget().catch(error => {
+    console.warn("Daily request budget could not be loaded",error);
+    showToast("Daily request budget is unavailable. Please refresh before sending a request.");
+  });
   try{ if (navigator.storage && navigator.storage.persist) void navigator.storage.persist().catch(() => {}); }catch(_){}
   /* Let Safari paint the app shell before IndexedDB clones a large archive. */
   appEl.classList.remove("hidden");
@@ -11334,6 +11585,8 @@ async function init(){
 /* 回前台重同步:iOS 后台会挂起连接 */
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
+  syncDailyBudgetAcrossTabs();
+  scheduleDailyBudgetMidnightRefresh();
   backfill();
   void pollKeepaliveDisplay();
   refreshContextStatus();
