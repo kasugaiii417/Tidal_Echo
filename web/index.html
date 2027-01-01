@@ -9510,9 +9510,13 @@ function renderConversationList(){
 const conversationSearchCache = new Map();
 let conversationSearchRun = 0, conversationSearchTimer = null;
 async function readConversationSearchMessages(id){
-  const [indexed,journal] = await Promise.all([readConversationIndexed(id),readMessageJournal(id)]);
+  const [indexed,recent,journal] = await Promise.all([
+    readConversationIndexed(id),
+    readConversationRecentIndexed(id),
+    readMessageJournal(id)
+  ]);
   const local = readConversationLocal(id), merged = new Map();
-  [...(indexed || []),...(local || []),...(journal || [])].forEach(message => {
+  [...(indexed || []),...((recent && recent.messages) || []),...(local || []),...(journal || [])].forEach(message => {
     if (!message || message.id == null) return;
     const key = msgKey(message.id);
     if (deletedKeys.has(key)) merged.delete(key); else merged.set(key,message);
@@ -9898,10 +9902,11 @@ function closeExportPicker(){
 }
 async function openExportPicker(){
   if (!exportPicker || !exportPickerList) return;
+  await flushMessageCacheNow();
   const rows = conversations.slice().sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
-  const snapshots = await Promise.all(rows.map(conversation => readConversationIndexed(conversation.id)));
+  const snapshots = await Promise.all(rows.map(conversation => readConversationSearchMessages(conversation.id)));
   exportPickerList.innerHTML = rows.map((conversation, index) => {
-    const messages = snapshots[index] || readConversationLocal(conversation.id) || [];
+    const messages = snapshots[index] || [];
     return `<button class="import-picker-row" type="button" data-export-conversation="${escapeHtml(conversation.id)}">
       <span aria-hidden="true">⇧</span>
       <span class="import-picker-copy">
@@ -9919,7 +9924,8 @@ async function exportConversation(id){
   if (id === activeConversationId){
     await flushMessageCacheNow();
   }
-  const storedMessages = await readConversationIndexed(id) || readConversationLocal(id) || [];
+  await flushMessageJournalWrites();
+  const storedMessages = await readConversationSearchMessages(id);
   const exportedMessages = storedMessages.map(message => ({
     id:message.id,
     role:message.from === "human" ? "user" : "assistant",
